@@ -54,6 +54,7 @@ class TrayApp:
         self._counters = {}
         self._endpoint_cache = {}
         self._tunnel_items = {}
+        self._rates = {}
         self._names_cache = None
         self._updating_menu = False
         self._menu = None
@@ -86,10 +87,10 @@ class TrayApp:
         self.active = set(wgquick.active_interfaces())
         names = self.store.list()
         self._names_cache = names
-        self._sample_counters()
         self._update_icon()
         self._rebuild_menu()
         self._update_stats_labels()
+        self._sample_counters()
 
     def _poll(self):
         active = set(wgquick.active_interfaces())
@@ -97,8 +98,8 @@ class TrayApp:
         changed = active != self.active or names != self._names_cache
         self.active = active
         self._names_cache = names
-        self._sample_counters()
         self._update_stats_labels()
+        self._sample_counters()
         if changed:
             self._rebuild_menu()
         self._update_icon()
@@ -128,19 +129,30 @@ class TrayApp:
             self.status_icon.set_tooltip_text(self._tooltip())
 
     def _update_stats_labels(self):
-        """Live RX/TX in the tunnel item labels, updated in place so an open
-        panel menu refreshes without closing. dbusmenu carries label changes
-        but not item tooltips, hence stats in the label itself."""
+        """Live RX/TX *rates* in the tunnel item labels, updated in place so
+        an open panel menu refreshes without closing. dbusmenu carries label
+        changes but not item tooltips, hence stats in the label itself.
+        Cumulative totals live in Connection info / the icon tooltip."""
         for name, item in self._tunnel_items.items():
             label = name
             if name in self.active:
                 stats = wgquick.interface_stats(name)
-                if stats:
-                    label = "%s  ↓%s ↑%s" % (
+                prev = self._counters.get(name)
+                if stats and prev:
+                    dt = time.monotonic() - prev[0]
+                    if dt >= 1:
+                        drx = max(0, stats["rx_bytes"] - prev[1]["rx_bytes"]) / dt
+                        dtx = max(0, stats["tx_bytes"] - prev[1]["tx_bytes"]) / dt
+                        self._rates[name] = (drx, dtx)
+                rate = self._rates.get(name)
+                if rate:
+                    label = "%s  ↓%s/s ↑%s/s" % (
                         name,
-                        wgquick.human_bytes_short(stats["rx_bytes"]),
-                        wgquick.human_bytes_short(stats["tx_bytes"]),
+                        wgquick.human_bytes_short(rate[0]),
+                        wgquick.human_bytes_short(rate[1]),
                     )
+            else:
+                self._rates.pop(name, None)
             if item.get_label() != label:
                 item.set_label(label)
 
@@ -173,14 +185,10 @@ class TrayApp:
                              % (wgquick.human_bytes(stats["rx_bytes"]), stats["rx_packets"]))
                 lines.append("out: %s (%d packets)"
                              % (wgquick.human_bytes(stats["tx_bytes"]), stats["tx_packets"]))
-                prev = self._counters.get(name)
-                if prev:
-                    dt = time.monotonic() - prev[0]
-                    if dt >= 1:
-                        drx = max(0, stats["rx_bytes"] - prev[1]["rx_bytes"]) / dt
-                        dtx = max(0, stats["tx_bytes"] - prev[1]["tx_bytes"]) / dt
-                        lines.append("rate: in %s/s · out %s/s"
-                                     % (wgquick.human_bytes(drx), wgquick.human_bytes(dtx)))
+                rate = self._rates.get(name)
+                if rate:
+                    lines.append("rate: in %s/s · out %s/s"
+                                 % (wgquick.human_bytes(rate[0]), wgquick.human_bytes(rate[1])))
         if text:
             for ep in conf.get_endpoints(text):
                 lines.append("endpoint: %s" % ep)

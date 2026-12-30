@@ -16,10 +16,10 @@ spirit of the official Windows client:
 - **Bypass routes** per tunnel (keep RDP/SSH peers reachable on a remote VM).
 - **Use local DNS** per tunnel — keep your system/LAN resolvers instead of the
   tunnel's `DNS=` servers.
-- **Live connection info**: active tunnels show running RX/TX totals right in
-  the menu label (e.g. `warpinator ↓4.3M ↑1.0M`), updated every 3 s without
+- **Live connection info**: active tunnels show live RX/TX rates right in
+  the menu label (e.g. `warpinator ↓220K/s ↑20K/s`), updated every 3 s without
   closing the menu. Hover the tray icon — or open Manage tunnels →
-  *Connection info…* — for packets, rates, endpoint IPs (v4/v6), tunnel
+  *Connection info…* — for cumulative totals, packets, endpoint IPs (v4/v6),
   addresses, mode and DNS choice. All read without root. (Panel-rendered
   AppIndicator menus can't carry item tooltips, hence the inline labels.)
 - Import `.conf` / `.zip`, **Export All** as zip, per-tunnel export, optional
