@@ -97,7 +97,7 @@ def write_runtime(path, text):
 
 class Settings:
     DEFAULT_TUNNEL = {"mode": "full", "bypass": [], "connect_on_launch": False,
-                      "local_dns": False}
+                      "local_dns": False, "kill_switch": False}
 
     def __init__(self, path=SETTINGS_PATH):
         self.path = path

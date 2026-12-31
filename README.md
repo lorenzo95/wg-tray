@@ -22,6 +22,9 @@ spirit of the official Windows client:
   *Connection info…* — for cumulative totals, packets, endpoint IPs (v4/v6),
   addresses, mode and DNS choice. All read without root. (Panel-rendered
   AppIndicator menus can't carry item tooltips, hence the inline labels.)
+- **Kill switch** per tunnel (needs `nftables`): one atomic inet-family ruleset
+  for IPv4+IPv6 blocks everything outside the tunnel, LAN and bypasses;
+  fail-closed on unexpected drops.
 - Import `.conf` / `.zip`, **Export All** as zip, per-tunnel export, optional
   QR code for the phone app (`qrencode`), duplicate, rename, delete,
   connect-on-app-launch, autostart-on-login, handshake status viewer.
@@ -81,6 +84,7 @@ Tunnel names follow the WireGuard interface rules: 1–15 chars of
   packets to the endpoint would follow the `/1` routes into the tunnel (loop).
   wg-tray resolves the endpoint at activation time and adds a `/32` host route
   via your original default gateway (`PostUp`), removed on `PostDown`.
+
 - **Bypass routes…** (per tunnel): extra IPs/CIDRs that always use the original
   gateway — e.g. the public IP of the machine you RDP *from*, when activating
   the tunnel on a remote VM. Works in both modes.
@@ -88,6 +92,22 @@ Tunnel names follow the WireGuard interface rules: 1–15 chars of
   activation, so the system keeps its current resolvers (e.g. your LAN /
   Pi-hole DNS). Works in both modes; in split mode queries to LAN resolvers
   stay outside the tunnel anyway.
+
+### Kill switch
+
+Per-tunnel option (Manage tunnels → *Kill switch*). Requires `nftables`
+(`sudo apt install nftables`). While engaged, an `inet wg_tray_ks` table
+with `policy drop` on OUTPUT allows only: loopback, established/related,
+the tunnel interface(s), endpoint IPs (v4 **and** v6), your bypass list,
+connected LAN subnets, DHCP (v4+v6), ICMPv6 control (NDP/RA/PMTUD — the
+classic v6 kill-switch pitfall), ICMPv4 unreachable/time-exceeded, and
+system DNS servers that do not route via the tunnel.
+
+Semantics: rules install only after a successful `up` and are removed only
+after a successful `down` (combined into the same pkexec call — no extra
+prompt). If the tunnel drops unexpectedly the rules **stay**: traffic is
+blocked until you reconnect or disable the kill switch. If the app was not
+running when a drop left rules behind, startup offers to unblock.
 
 ### WARP one-click
 
@@ -109,7 +129,7 @@ Only your **public** key leaves the machine.
 - If the app restarts while a tunnel is up, deactivation re-renders the runtime
   config from current settings (best effort — keep mode/bypass unchanged between
   up and down for exact PostDown symmetry).
-- No kill switch in v1; X11/XFCE is the target (no Wayland-specific handling).
+- X11/XFCE is the target (no Wayland-specific handling).
 
 ## Development
 

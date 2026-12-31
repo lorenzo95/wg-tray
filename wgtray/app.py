@@ -11,7 +11,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk, GLib, GdkPixbuf
 
-from . import conf, config, dialogs, routes, wgquick
+from . import conf, config, dialogs, killswitch, routes, wgquick
 from .editor import EditorWindow
 
 log = logging.getLogger(__name__)
@@ -94,6 +94,14 @@ class TrayApp:
 
     def _poll(self):
         active = set(wgquick.active_interfaces())
+        for n in self.active - active:
+            if n not in self.busy and self.settings.tunnel(n)["kill_switch"]:
+                dialogs.info(
+                    None,
+                    "Tunnel '%s' dropped.\n\nIts kill switch is still active: "
+                    "non-tunnel traffic is blocked. Reconnect the tunnel or "
+                    "disable its kill switch to unblock." % n,
+                )
         names = self.store.list()
         changed = active != self.active or names != self._names_cache
         self.active = active
@@ -215,6 +223,9 @@ class TrayApp:
             else:
                 dns_desc = "none"
             lines.append("mode: %s · DNS: %s" % (entry["mode"], dns_desc))
+            if entry["kill_switch"]:
+                lines.append("kill switch: on (%s)"
+                             % ("engaged" if up else "arms on activation"))
         elif up:
             lines.append("(interface not managed by wg-tray)")
         return "\n".join(lines)
@@ -337,6 +348,10 @@ class TrayApp:
         local_dns.set_active(bool(entry["local_dns"]))
         local_dns.connect("toggled", self._on_local_dns, name)
         submenu.append(local_dns)
+        ks = Gtk.CheckMenuItem(label="Kill switch (block non-tunnel traffic)")
+        ks.set_active(bool(entry["kill_switch"]))
+        ks.connect("toggled", self._on_kill_switch, name)
+        submenu.append(ks)
 
         launch = Gtk.CheckMenuItem(label="Connect on app launch")
         launch.set_active(bool(entry["connect_on_launch"]))
@@ -361,8 +376,13 @@ class TrayApp:
 
     # ---------- menu callbacks ----------
 
+    def _user_action(self, item):
+        """True only for genuine user clicks: never for programmatic
+        set_active() during menu rebuilds (items not mapped yet)."""
+        return not self._updating_menu and item.get_mapped()
+
     def _on_toggle(self, item, name):
-        if self._updating_menu:
+        if not self._user_action(item):
             return
         if item.get_active():
             self.activate(name)
@@ -370,7 +390,7 @@ class TrayApp:
             self.deactivate(name)
 
     def _on_mode(self, item, name, mode):
-        if self._updating_menu or not item.get_active():
+        if not self._user_action(item) or not item.get_active():
             return
         if self.settings.tunnel(name)["mode"] != mode:
             self.settings.update(name, mode=mode)
@@ -381,12 +401,12 @@ class TrayApp:
                 )
 
     def _on_connect_on_launch(self, item, name):
-        if self._updating_menu:
+        if not self._user_action(item):
             return
         self.settings.update(name, connect_on_launch=item.get_active())
 
     def _on_local_dns(self, item, name):
-        if self._updating_menu:
+        if not self._user_action(item):
             return
         self.settings.update(name, local_dns=item.get_active())
         if name in self.active:
@@ -396,7 +416,7 @@ class TrayApp:
             )
 
     def _on_autostart(self, item):
-        if self._updating_menu:
+        if not self._user_action(item):
             return
         try:
             config.set_autostart(item.get_active(), REPO_ROOT)
@@ -501,7 +521,8 @@ class TrayApp:
         def work():
             try:
                 path, warnings = self._render_runtime(name)
-                result = wgquick.up(path)
+                snippet, stdin, engaged, involved = self._ks_command(name, True)
+                result = wgquick.shell('wg-quick up "%s" && %s' % (path, snippet), stdin=stdin)
                 log.info("wg-quick up rc=%d out=%r err=%r",
                          result.returncode, result.stdout.strip(), result.stderr.strip())
             except Exception as exc:
@@ -509,6 +530,8 @@ class TrayApp:
                 return
             ok = result.returncode == 0
             message = "" if ok else wgquick.friendly_error(result)
+            if ok and involved:
+                killswitch.write_state(engaged)
             GLib.idle_add(self._action_done, name, ok, message, warnings)
 
         threading.Thread(target=work, daemon=True).start()
@@ -526,7 +549,8 @@ class TrayApp:
                     # App restarted while the tunnel was up: re-render so
                     # PostDown matches the stored settings (best effort).
                     path, _ = self._render_runtime(name)
-                result = wgquick.down(path)
+                snippet, stdin, engaged, involved = self._ks_command(name, False)
+                result = wgquick.shell('wg-quick down "%s" && %s' % (path, snippet), stdin=stdin)
                 log.info("wg-quick down rc=%d out=%r err=%r",
                          result.returncode, result.stdout.strip(), result.stderr.strip())
             except Exception as exc:
@@ -534,6 +558,8 @@ class TrayApp:
                 return
             ok = result.returncode == 0
             message = "" if ok else wgquick.friendly_error(result)
+            if ok and involved:
+                killswitch.write_state(engaged)
             GLib.idle_add(self._action_done, name, ok, message, [])
 
         threading.Thread(target=work, daemon=True).start()
@@ -553,8 +579,109 @@ class TrayApp:
 
     # ---------- startup ----------
 
+    def _ks_command(self, name, going_up):
+        """nft snippet to chain after a successful wg-quick action, so the
+        whole activation/deactivation costs a single polkit prompt."""
+        active_after = (self.active | {name}) if going_up else (self.active - {name})
+        engaged = {n for n in active_after if self.settings.tunnel(n)["kill_switch"]}
+        involved = bool(engaged or killswitch.read_state())
+        if not involved:
+            return "true", None, engaged, False
+        if not killswitch.available():
+            raise RuntimeError(
+                "The kill switch needs nftables:\n\n  sudo apt install nftables"
+            )
+        ruleset = None
+        if engaged:
+            v4, v6 = killswitch.bypass_sets(
+                self.store, self.settings, engaged, active_after
+            )
+            ruleset = killswitch.build_ruleset(sorted(engaged), v4, v6)
+        snippet, stdin = killswitch.apply_snippet(ruleset)
+        return snippet, stdin, engaged, True
+
+    def _apply_killswitch(self):
+        """Recompute and apply the ruleset for the current active set."""
+        def work():
+            try:
+                engaged = {n for n in self.active
+                           if self.settings.tunnel(n)["kill_switch"]}
+                ruleset = None
+                if engaged:
+                    if not killswitch.available():
+                        raise RuntimeError(
+                            "The kill switch needs nftables:\n\n"
+                            "  sudo apt install nftables"
+                        )
+                    v4, v6 = killswitch.bypass_sets(
+                        self.store, self.settings, engaged, self.active
+                    )
+                    ruleset = killswitch.build_ruleset(sorted(engaged), v4, v6)
+                snippet, stdin = killswitch.apply_snippet(ruleset)
+                result = wgquick.shell(snippet, stdin=stdin)
+                if result.returncode != 0:
+                    raise RuntimeError(wgquick.friendly_error(result))
+                killswitch.write_state(engaged)
+            except Exception as exc:
+                GLib.idle_add(dialogs.error, None, "Kill switch:\n\n%s" % exc)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_kill_switch(self, item, name):
+        if not self._user_action(item):
+            return
+        enable = item.get_active()
+        if enable and not killswitch.available():
+            dialogs.info(
+                None, "The kill switch needs nftables:\n\n  sudo apt install nftables"
+            )
+            self._updating_menu = True
+            item.set_active(False)
+            self._updating_menu = False
+            return
+        self.settings.update(name, kill_switch=enable)
+        if name in self.active:
+            self._apply_killswitch()
+        elif enable:
+            dialogs.info(
+                None, "Kill switch will engage when '%s' is activated." % name
+            )
+
+    def _reconcile_killswitch(self):
+        """Crash/drop recovery: rules may still be blocking with tunnel down."""
+        state = killswitch.read_state()
+        orphan = [n for n in state if n not in self.active]
+        if not orphan:
+            return
+        if not dialogs.confirm(
+            None,
+            "The kill switch is still blocking non-tunnel traffic because "
+            "%s dropped while wg-tray was not running.\n\nUnblock now?"
+            % ", ".join(orphan),
+        ):
+            return
+        def work():
+            engaged = [n for n in state
+                       if n in self.active and self.settings.tunnel(n)["kill_switch"]]
+            try:
+                if engaged:
+                    v4, v6 = killswitch.bypass_sets(
+                        self.store, self.settings, set(engaged), self.active
+                    )
+                    ruleset = killswitch.build_ruleset(sorted(engaged), v4, v6)
+                else:
+                    ruleset = None
+                snippet, stdin = killswitch.apply_snippet(ruleset)
+                result = wgquick.shell(snippet, stdin=stdin)
+                if result.returncode != 0:
+                    raise RuntimeError(wgquick.friendly_error(result))
+                killswitch.write_state(engaged)
+            except Exception as exc:
+                GLib.idle_add(dialogs.error, None, "Kill switch:\n\n%s" % exc)
+        threading.Thread(target=work, daemon=True).start()
+
     def _on_startup(self):
         self._check_dns_support()
+        self._reconcile_killswitch()
         launch = [n for n in self.store.list()
                   if self.settings.tunnel(n)["connect_on_launch"]]
         if launch:

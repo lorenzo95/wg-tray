@@ -31,10 +31,11 @@ def active_interfaces():
         return []
 
 
-def _pkexec(args):
+def _pkexec(args, stdin=None):
     try:
         return subprocess.run(
-            ["pkexec"] + args, capture_output=True, text=True, timeout=AUTH_TIMEOUT
+            ["pkexec"] + args, capture_output=True, text=True,
+            timeout=AUTH_TIMEOUT, input=stdin,
         )
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(args, 124, "", "Timed out waiting for authentication.")
@@ -50,6 +51,11 @@ def up(runtime_conf_path):
 def down(runtime_conf_path):
     """Tear down using the same runtime config so PostDown matches PostUp."""
     return _pkexec(["wg-quick", "down", runtime_conf_path])
+
+
+def shell(script, stdin=None):
+    """Run a root shell snippet; used to combine wg-quick + nft in one prompt."""
+    return _pkexec(["sh", "-c", script], stdin=stdin)
 
 
 def show():

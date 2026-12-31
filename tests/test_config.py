@@ -54,7 +54,7 @@ class SettingsTests(unittest.TestCase):
         settings = config.Settings(path=self.path)
         entry = settings.tunnel("anything")
         self.assertEqual(entry, {"mode": "full", "bypass": [], "connect_on_launch": False,
-                                 "local_dns": False})
+                                 "local_dns": False, "kill_switch": False})
 
     def test_update_persists(self):
         settings = config.Settings(path=self.path)
