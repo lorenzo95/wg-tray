@@ -426,9 +426,12 @@ class TrayApp:
                 new_path = os.path.join(config.RUNTIME_DIR, "restart", name + ".conf")
                 new_path, warnings = self._render_runtime(name, dest=new_path)
                 snippet, stdin, engaged, involved = self._ks_command(name, True)
-                result = wgquick.shell(
-                    'wg-quick down "%s" && wg-quick up "%s" && %s'
-                    % (old_path, new_path, snippet), stdin=stdin)
+                if name in self.active:
+                    script = ('wg-quick down "%s" && wg-quick up "%s" && %s'
+                              % (old_path, new_path, snippet))
+                else:
+                    script = 'wg-quick up "%s" && %s' % (new_path, snippet)
+                result = wgquick.shell(script, stdin=stdin)
                 log.info("restart %s rc=%d err=%r",
                          name, result.returncode, result.stderr.strip())
                 if result.returncode == 0:
