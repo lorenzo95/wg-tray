@@ -325,6 +325,7 @@ class TrayApp:
                 None, name, self.settings,
                 lambda k, v: self._setting_changed(name, k, v),
                 lambda: dialogs.edit_bypass(None, name, self.settings),
+                lambda: self._restart_tunnel(name),
             ),
         )
         submenu.append(settings_item)
@@ -405,6 +406,43 @@ class TrayApp:
         else:
             item.set_active(not item.get_active())
         return True  # stop the default activate -> menu stays open
+
+    def _restart_tunnel(self, name):
+        """Down + up in ONE pkexec call, re-rendered with current settings.
+
+        The old runtime conf drives PostDown, the freshly rendered one
+        PostUp, so bypass routes stay symmetric across settings changes.
+        """
+        if name in self.busy:
+            return
+        self.busy.add(name)
+        self._rebuild_menu()
+
+        def work():
+            try:
+                old_path = os.path.join(config.RUNTIME_DIR, name + ".conf")
+                if not os.path.isfile(old_path):
+                    old_path, _ = self._render_runtime(name)
+                new_path = os.path.join(config.RUNTIME_DIR, "restart", name + ".conf")
+                new_path, warnings = self._render_runtime(name, dest=new_path)
+                snippet, stdin, engaged, involved = self._ks_command(name, True)
+                result = wgquick.shell(
+                    'wg-quick down "%s" && wg-quick up "%s" && %s'
+                    % (old_path, new_path, snippet), stdin=stdin)
+                log.info("restart %s rc=%d err=%r",
+                         name, result.returncode, result.stderr.strip())
+                if result.returncode == 0:
+                    os.replace(new_path, old_path)
+            except Exception as exc:
+                GLib.idle_add(self._action_done, name, False, str(exc), [])
+                return
+            ok = result.returncode == 0
+            message = "" if ok else wgquick.friendly_error(result)
+            if ok and involved:
+                killswitch.write_state(engaged)
+            GLib.idle_add(self._action_done, name, ok, message, warnings)
+
+        threading.Thread(target=work, daemon=True).start()
 
     def _setting_changed(self, name, key, value):
         """Apply a change from the Settings dialog; False = rejected."""
@@ -532,7 +570,7 @@ class TrayApp:
                 GLib.idle_add(dialogs.error, None, wgquick.friendly_error(result))
         threading.Thread(target=work, daemon=True).start()
 
-    def _render_runtime(self, name):
+    def _render_runtime(self, name, dest=None):
         """Build the activation config; returns (path, warnings)."""
         text = self.store.read(name)
         for ep in conf.get_endpoints(text):
@@ -562,7 +600,7 @@ class TrayApp:
         runtime = conf.render_runtime(
             text, entry["mode"], up_cmds, down_cmds, strip_dns=entry["local_dns"]
         )
-        path = os.path.join(config.RUNTIME_DIR, name + ".conf")
+        path = dest or os.path.join(config.RUNTIME_DIR, name + ".conf")
         config.write_runtime(path, runtime)
         return path, warnings
 

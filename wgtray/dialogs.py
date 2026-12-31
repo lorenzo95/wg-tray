@@ -429,7 +429,7 @@ def show_qr(parent, store, name):
         pass
 
 
-def tunnel_settings(parent, name, settings, on_change, on_bypass):
+def tunnel_settings(parent, name, settings, on_change, on_bypass, on_restart=None):
     """Persistent per-tunnel settings dialog.
 
     Panel-rendered AppIndicator menus close on every item activation and
@@ -485,10 +485,14 @@ def tunnel_settings(parent, name, settings, on_change, on_bypass):
     bypass_btn = Gtk.Button(label="Bypass routes…")
     bypass_btn.connect("clicked", lambda *_: on_bypass())
     box.pack_start(bypass_btn, False, False, 0)
+    if on_restart is not None:
+        restart_btn = Gtk.Button(label="Restart tunnel (off → on)")
+        restart_btn.connect("clicked", lambda *_: on_restart())
+        box.pack_start(restart_btn, False, False, 0)
 
     hint = Gtk.Label(
-        label="Mode and DNS changes apply on next activation.\n"
-              "The kill switch applies immediately.",
+        label="Mode and DNS changes apply on next activation — or press\n"
+              "Restart tunnel. The kill switch applies immediately.",
         xalign=0,
     )
     hint.set_line_wrap(True)

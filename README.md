@@ -26,9 +26,10 @@ spirit of the official Windows client:
   for IPv4+IPv6 blocks everything outside the tunnel, LAN and bypasses;
   fail-closed on unexpected drops.
 - **Settings…** dialog per tunnel: flip mode / local DNS / kill switch /
-  connect-on-launch in one place. Panel-rendered AppIndicator menus close on
-  every item click (the panel owns that menu); with the GTK StatusIcon
-  fallback, checkbox clicks keep the menu open instead.
+  connect-on-launch in one place, plus a **Restart tunnel** button (down+up
+  in a single pkexec call, re-rendered with the new settings). Panel-rendered
+  AppIndicator menus close on every item click (the panel owns that menu);
+  with the GTK StatusIcon fallback, checkbox clicks keep the menu open.
 - Import `.conf` / `.zip`, **Export All** as zip, per-tunnel export, optional
   QR code for the phone app (`qrencode`), duplicate, rename, delete,
   connect-on-app-launch, autostart-on-login, handshake status viewer.
