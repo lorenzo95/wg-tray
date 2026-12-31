@@ -318,17 +318,9 @@ class TrayApp:
         entry = self.settings.tunnel(name)
         submenu = Gtk.Menu()
 
-        settings_item = Gtk.MenuItem(label="Settings…")
-        settings_item.connect(
-            "activate",
-            lambda *_: dialogs.tunnel_settings(
-                None, name, self.settings,
-                lambda k, v: self._setting_changed(name, k, v),
-                lambda: dialogs.edit_bypass(None, name, self.settings),
-                lambda: self._restart_tunnel(name),
-            ),
-        )
-        submenu.append(settings_item)
+        restart = Gtk.MenuItem(label="Restart tunnel (off → on)")
+        restart.connect("activate", lambda *_: self._restart_tunnel(name))
+        submenu.append(restart)
         edit = Gtk.MenuItem(label="Edit…")
         edit.connect("activate", lambda *_: self._edit(name))
         submenu.append(edit)
@@ -446,19 +438,6 @@ class TrayApp:
             GLib.idle_add(self._action_done, name, ok, message, warnings)
 
         threading.Thread(target=work, daemon=True).start()
-
-    def _setting_changed(self, name, key, value):
-        """Apply a change from the Settings dialog; False = rejected."""
-        if key == "kill_switch" and value and not killswitch.available():
-            dialogs.info(
-                None, "The kill switch needs nftables:\n\n  sudo apt install nftables"
-            )
-            return False
-        self.settings.update(name, **{key: value})
-        if key == "kill_switch" and name in self.active:
-            self._apply_killswitch()
-        self.refresh()
-        return True
 
     # ---------- menu callbacks ----------
 
