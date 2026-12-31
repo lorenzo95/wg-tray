@@ -25,6 +25,10 @@ spirit of the official Windows client:
 - **Kill switch** per tunnel (needs `nftables`): one atomic inet-family ruleset
   for IPv4+IPv6 blocks everything outside the tunnel, LAN and bypasses;
   fail-closed on unexpected drops.
+- **Settings…** dialog per tunnel: flip mode / local DNS / kill switch /
+  connect-on-launch in one place. Panel-rendered AppIndicator menus close on
+  every item click (the panel owns that menu); with the GTK StatusIcon
+  fallback, checkbox clicks keep the menu open instead.
 - Import `.conf` / `.zip`, **Export All** as zip, per-tunnel export, optional
   QR code for the phone app (`qrencode`), duplicate, rename, delete,
   connect-on-app-launch, autostart-on-login, handshake status viewer.

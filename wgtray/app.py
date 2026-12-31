@@ -266,6 +266,7 @@ class TrayApp:
             item.set_active(name in self.active)
             item.set_sensitive(name not in self.busy)
             item.connect("toggled", self._on_toggle, name)
+            self._wire_keep_open(item)
             item.set_has_tooltip(True)
             item.connect("query-tooltip", self._on_item_tooltip, name)
             menu.append(item)
@@ -293,6 +294,7 @@ class TrayApp:
         autostart = Gtk.CheckMenuItem(label="Autostart on login")
         autostart.set_active(config.autostart_enabled())
         autostart.connect("toggled", self._on_autostart)
+        self._wire_keep_open(autostart)
         menu.append(autostart)
         quit_item = Gtk.MenuItem(label="Quit")
         quit_item.connect("activate", lambda *_: Gtk.main_quit())
@@ -316,6 +318,16 @@ class TrayApp:
         entry = self.settings.tunnel(name)
         submenu = Gtk.Menu()
 
+        settings_item = Gtk.MenuItem(label="Settings…")
+        settings_item.connect(
+            "activate",
+            lambda *_: dialogs.tunnel_settings(
+                None, name, self.settings,
+                lambda k, v: self._setting_changed(name, k, v),
+                lambda: dialogs.edit_bypass(None, name, self.settings),
+            ),
+        )
+        submenu.append(settings_item)
         edit = Gtk.MenuItem(label="Edit…")
         edit.connect("activate", lambda *_: self._edit(name))
         submenu.append(edit)
@@ -335,7 +347,9 @@ class TrayApp:
         split = Gtk.RadioMenuItem.new_with_label_from_widget(full, "Split tunnel (keep LAN)")
         (split if entry["mode"] == "split" else full).set_active(True)
         full.connect("toggled", self._on_mode, name, "full")
+        self._wire_keep_open(full)
         split.connect("toggled", self._on_mode, name, "split")
+        self._wire_keep_open(split)
         mode_menu.append(full)
         mode_menu.append(split)
         mode_item.set_submenu(mode_menu)
@@ -348,15 +362,18 @@ class TrayApp:
         local_dns = Gtk.CheckMenuItem(label="Use local DNS (skip tunnel DNS)")
         local_dns.set_active(bool(entry["local_dns"]))
         local_dns.connect("toggled", self._on_local_dns, name)
+        self._wire_keep_open(local_dns)
         submenu.append(local_dns)
         ks = Gtk.CheckMenuItem(label="Kill switch (block non-tunnel traffic)")
         ks.set_active(bool(entry["kill_switch"]))
         ks.connect("toggled", self._on_kill_switch, name)
+        self._wire_keep_open(ks)
         submenu.append(ks)
 
         launch = Gtk.CheckMenuItem(label="Connect on app launch")
         launch.set_active(bool(entry["connect_on_launch"]))
         launch.connect("toggled", self._on_connect_on_launch, name)
+        self._wire_keep_open(launch)
         submenu.append(launch)
 
         submenu.append(Gtk.SeparatorMenuItem())
@@ -374,6 +391,33 @@ class TrayApp:
         delete.connect("activate", lambda *_: self._delete(name))
         submenu.append(delete)
         return submenu
+
+    def _wire_keep_open(self, item):
+        """GTK fallback only: let clicks toggle without closing the menu."""
+        if self.status_icon is not None:
+            item.connect("button-release-event", self._keep_open_toggle)
+
+    def _keep_open_toggle(self, item, event):
+        if event.button != 1:
+            return False
+        if isinstance(item, Gtk.RadioMenuItem):
+            item.set_active(True)
+        else:
+            item.set_active(not item.get_active())
+        return True  # stop the default activate -> menu stays open
+
+    def _setting_changed(self, name, key, value):
+        """Apply a change from the Settings dialog; False = rejected."""
+        if key == "kill_switch" and value and not killswitch.available():
+            dialogs.info(
+                None, "The kill switch needs nftables:\n\n  sudo apt install nftables"
+            )
+            return False
+        self.settings.update(name, **{key: value})
+        if key == "kill_switch" and name in self.active:
+            self._apply_killswitch()
+        self.refresh()
+        return True
 
     # ---------- menu callbacks ----------
 
