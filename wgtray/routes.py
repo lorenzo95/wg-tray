@@ -12,12 +12,14 @@ therefore add an explicit host route for the endpoint via the original
 default gateway (PostUp), removed on PostDown.
 """
 
+from . import config
 import ipaddress
 import json
 import logging
 import re
 import socket
 import subprocess
+import os
 
 log = logging.getLogger(__name__)
 
@@ -105,6 +107,69 @@ def resolve_host(host):
             return ip
     return ips[0] if ips else None
 
+ENDPOINT_CACHE = os.path.join(config.CACHE_DIR, "endpoint-cache.json")
+
+
+def _load_endpoint_cache():
+    try:
+        with open(ENDPOINT_CACHE, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_endpoint_cache(cache):
+    try:
+        os.makedirs(os.path.dirname(ENDPOINT_CACHE), mode=0o700, exist_ok=True)
+        with open(ENDPOINT_CACHE, "w", encoding="utf-8") as handle:
+            json.dump(cache, handle)
+    except OSError as exc:
+        log.warning("could not write endpoint cache: %s", exc)
+
+
+def resolve_endpoint_ips(host):
+    """(ips, source): live DNS first, persistent cache as fallback.
+
+    At boot (WiFi/DHCP/DNS not up yet) the cache keeps split-tunnel
+    endpoint bypasses buildable; WARP/anycast endpoint IPs are stable.
+    """
+    ips = resolve_host_all(host)
+    if ips:
+        cache = _load_endpoint_cache()
+        if cache.get(host) != ips:
+            cache[host] = ips
+            _save_endpoint_cache(cache)
+        return ips, "dns"
+    cached = _load_endpoint_cache().get(host) or []
+    return cached, ("cache" if cached else "none")
+
+
+def split_preflight(endpoints):
+    """Problems that would make a split tunnel loop or blackhole.
+
+    Checked BEFORE wg-quick up so a not-ready network aborts activation
+    instead of leaving a looping tunnel behind.
+    """
+    problems = []
+    gateways = {4: default_route_v4(), 6: default_route_v6()}
+    for endpoint in endpoints:
+        parsed = parse_endpoint(endpoint)
+        if not parsed:
+            problems.append("Cannot parse endpoint %r" % endpoint)
+            continue
+        ips, _source = resolve_endpoint_ips(parsed[0])
+        if not ips:
+            problems.append(
+                "Cannot resolve endpoint %s and no cached IP exists" % parsed[0]
+            )
+            continue
+        for ip in ips:
+            family = 6 if ":" in ip else 4
+            if gateways[family] is None:
+                problems.append("No IPv%d default route (network not up?)" % family)
+    return list(dict.fromkeys(problems))
+
 
 def _default_route(family):
     """(gateway, dev) of the current default route, or None. Unprivileged."""
@@ -164,13 +229,17 @@ def bypass_commands(endpoints, extra_cidrs, mode):
             if not parsed:
                 warnings.append("Could not parse endpoint %r" % endpoint)
                 continue
-            ips = resolve_host_all(parsed[0])
+            ips, source = resolve_endpoint_ips(parsed[0])
             if not ips:
                 warnings.append(
                     "Could not resolve endpoint %s; split tunnel may loop "
                     "without a bypass route." % parsed[0]
                 )
                 continue
+            if source == "cache":
+                warnings.append(
+                    "DNS unavailable; using cached endpoint IP for %s." % parsed[0]
+                )
             for ip in ips:
                 targets.append(ip + ("/32" if ":" not in ip else "/128"))
     targets.extend(extra_cidrs)

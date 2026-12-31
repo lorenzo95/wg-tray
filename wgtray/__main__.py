@@ -25,7 +25,9 @@ def main():
     if missing:
         message = (
             "wg-tray is missing required tools: %s\n\n"
-            "Install them with:\n  sudo apt install wireguard-tools policykit-1 iproute2"
+            "Install them with:\n"
+            "  sudo apt install wireguard-tools iproute2 polkitd pkexec\n"
+            "  (Debian 11 / older: policykit-1 instead of polkitd pkexec)"
             % ", ".join(missing)
         )
         log.error(message)

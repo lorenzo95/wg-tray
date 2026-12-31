@@ -1,5 +1,8 @@
 """Tests for full/split CIDR math, endpoint parsing and bypass commands."""
 
+import json
+import os
+import tempfile
 import unittest
 from unittest import mock
 
@@ -72,10 +75,14 @@ class ParseEndpoint(unittest.TestCase):
 
 class BypassCommands(unittest.TestCase):
     def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
         patches = [
             mock.patch.object(routes, "default_route_v4", return_value=("192.168.1.1", "eth0")),
             mock.patch.object(routes, "default_route_v6", return_value=("fe80::1", "eth0")),
             mock.patch.object(routes, "resolve_host_all", side_effect=lambda h: ["162.159.192.1"]),
+            mock.patch.object(routes, "ENDPOINT_CACHE",
+                              os.path.join(self.tmp.name, "endpoint-cache.json")),
         ]
         for p in patches:
             p.start()
@@ -142,6 +149,60 @@ class BypassCommands(unittest.TestCase):
             up, down, warnings = routes.bypass_commands(["bad.host:2408"], [], "split")
         self.assertEqual(up, [])
         self.assertEqual(len(warnings), 1)
+
+
+class EndpointCache(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        patcher = mock.patch.object(
+            routes, "ENDPOINT_CACHE", os.path.join(self.tmp.name, "cache.json"))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_dns_success_populates_cache(self):
+        with mock.patch.object(routes, "resolve_host_all", return_value=["1.2.3.4"]):
+            ips, source = routes.resolve_endpoint_ips("host.example")
+        self.assertEqual((ips, source), (["1.2.3.4"], "dns"))
+        with open(routes.ENDPOINT_CACHE) as f:
+            self.assertEqual(json.load(f)["host.example"], ["1.2.3.4"])
+
+    def test_dns_failure_falls_back_to_cache(self):
+        with open(routes.ENDPOINT_CACHE, "w") as f:
+            json.dump({"host.example": ["5.6.7.8"]}, f)
+        with mock.patch.object(routes, "resolve_host_all", return_value=[]):
+            ips, source = routes.resolve_endpoint_ips("host.example")
+        self.assertEqual((ips, source), (["5.6.7.8"], "cache"))
+
+    def test_no_dns_no_cache(self):
+        with mock.patch.object(routes, "resolve_host_all", return_value=[]):
+            self.assertEqual(routes.resolve_endpoint_ips("x"), ([], "none"))
+
+
+class SplitPreflight(unittest.TestCase):
+    def test_ready(self):
+        with mock.patch.object(routes, "resolve_endpoint_ips",
+                               return_value=(["1.2.3.4"], "dns")), \
+             mock.patch.object(routes, "default_route_v4", return_value=("gw", "eth0")), \
+             mock.patch.object(routes, "default_route_v6", return_value=None):
+            self.assertEqual(routes.split_preflight(["h:51820"]), [])
+
+    def test_no_default_route(self):
+        with mock.patch.object(routes, "resolve_endpoint_ips",
+                               return_value=(["1.2.3.4"], "cache")), \
+             mock.patch.object(routes, "default_route_v4", return_value=None), \
+             mock.patch.object(routes, "default_route_v6", return_value=None):
+            problems = routes.split_preflight(["h:51820"])
+        self.assertEqual(len(problems), 1)
+        self.assertIn("No IPv4 default route", problems[0])
+
+    def test_unresolved_no_cache(self):
+        with mock.patch.object(routes, "resolve_endpoint_ips",
+                               return_value=([], "none")), \
+             mock.patch.object(routes, "default_route_v4", return_value=("gw", "eth0")), \
+             mock.patch.object(routes, "default_route_v6", return_value=None):
+            problems = routes.split_preflight(["h:51820"])
+        self.assertIn("Cannot resolve endpoint", problems[0])
 
 
 if __name__ == "__main__":

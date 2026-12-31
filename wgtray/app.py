@@ -51,6 +51,7 @@ class TrayApp:
         self.active = set()
         self.busy = set()
         self._launch_done = {}
+        self._launch_result = {}
         self._counters = {}
         self._endpoint_cache = {}
         self._tunnel_items = {}
@@ -496,6 +497,14 @@ class TrayApp:
                 self._endpoint_cache[(name, parsed[0])] = routes.resolve_host_all(parsed[0])
         conf.validate(text)
         entry = self.settings.tunnel(name)
+        if entry["mode"] == "split":
+            problems = routes.split_preflight(conf.get_endpoints(text))
+            if problems:
+                raise RuntimeError(
+                    "Network not ready for split tunnel:\n\n"
+                    + "\n".join(problems)
+                    + "\n\nConnect to the network first, then try again."
+                )
         if conf.has_dns(text) and not entry["local_dns"] and not _has_resolvconf():
             raise RuntimeError(
                 "This tunnel has a DNS= line, but wg-quick needs 'resolvconf' "
@@ -570,6 +579,7 @@ class TrayApp:
         event = self._launch_done.pop(name, None)
         if event is not None:
             event.set()
+        self._launch_result[name] = ok
         self.refresh()
         if not ok:
             dialogs.error(None, "Tunnel '%s':\n\n%s" % (name, message))
@@ -687,11 +697,24 @@ class TrayApp:
                   if self.settings.tunnel(n)["connect_on_launch"]]
         if launch:
             def work():
+                # WiFi/DHCP can lag autologin: wait for a default route.
+                deadline = time.monotonic() + 90
+                while time.monotonic() < deadline:
+                    if routes.default_route_v4() or routes.default_route_v6():
+                        break
+                    time.sleep(2)
                 for name in launch:  # sequential: one polkit prompt at a time
-                    done = threading.Event()
-                    self._launch_done[name] = done
-                    GLib.idle_add(self.activate, name)
-                    done.wait(timeout=360)
+                    for attempt in range(3):
+                        done = threading.Event()
+                        self._launch_done[name] = done
+                        self._launch_result.pop(name, None)
+                        GLib.idle_add(self.activate, name)
+                        done.wait(timeout=360)
+                        if self._launch_result.get(name):
+                            break
+                        log.warning("launch activation of %s failed (attempt %d)",
+                                    name, attempt + 1)
+                        time.sleep(5)
             threading.Thread(target=work, daemon=True).start()
         return False
 

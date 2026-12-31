@@ -32,7 +32,8 @@ spirit of the official Windows client:
 ## Install
 
 ```sh
-sudo apt install wireguard-tools python3-gi gir1.2-gtk-3.0 policykit-1 iproute2
+sudo apt install wireguard-tools python3-gi gir1.2-gtk-3.0 iproute2 polkitd pkexec
+# (Debian 11 / older: policykit-1 instead of polkitd pkexec)
 # recommended (nicer tray icon on XFCE, DNS support, QR export):
 sudo apt install gir1.2-ayatanaappindicator3-0.1 openresolv qrencode
 
@@ -125,6 +126,11 @@ Only your **public** key leaves the machine.
   `DNS=` line in the editor. The app warns at startup if support is missing.
 - Split-mode endpoint bypass resolves the endpoint hostname **at activation
   time**; if the endpoint IP changes while the tunnel is up, re-toggle it.
+- **Boot / slow WiFi**: connect-on-launch waits up to 90 s for a default
+  route and retries failed activations 3×; split mode refuses to activate
+  without a resolvable (or persistently cached) endpoint IP, so a tunnel
+  can never come up looping into itself. Endpoint IPs are cached in
+  `~/.cache/wg-tray/endpoint-cache.json` after each successful resolution.
 - Exported zips/files contain **private keys** (the app warns and chmods 600).
 - If the app restarts while a tunnel is up, deactivation re-renders the runtime
   config from current settings (best effort — keep mode/bypass unchanged between

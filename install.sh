@@ -9,7 +9,14 @@ echo "==> Checking dependencies"
 MISSING=""
 command -v wg >/dev/null 2>&1 || MISSING="$MISSING wireguard-tools"
 command -v wg-quick >/dev/null 2>&1 || MISSING="$MISSING wireguard-tools"
-command -v pkexec >/dev/null 2>&1 || MISSING="$MISSING policykit-1"
+if ! command -v pkexec >/dev/null 2>&1; then
+    # Debian 12+ split policykit-1 into polkitd + pkexec
+    if apt-cache show polkitd >/dev/null 2>&1 && apt-cache show pkexec >/dev/null 2>&1; then
+        MISSING="$MISSING polkitd pkexec"
+    else
+        MISSING="$MISSING policykit-1"
+    fi
+fi
 command -v ip >/dev/null 2>&1 || MISSING="$MISSING iproute2"
 python3 -c "import gi; gi.require_version('Gtk','3.0'); from gi.repository import Gtk" 2>/dev/null \
     || MISSING="$MISSING python3-gi gir1.2-gtk-3.0"
