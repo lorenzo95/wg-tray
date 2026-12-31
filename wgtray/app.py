@@ -376,21 +376,22 @@ class TrayApp:
 
     # ---------- menu callbacks ----------
 
-    def _user_action(self, item):
-        """True only for genuine user clicks: never for programmatic
-        set_active() during menu rebuilds (items not mapped yet)."""
-        return not self._updating_menu and item.get_mapped()
-
     def _on_toggle(self, item, name):
-        if not self._user_action(item):
+        if self._updating_menu:
             return
-        if item.get_active():
+        desired_up = item.get_active()
+        if desired_up == (name in self.active):
+            # Programmatic sync (menu rebuild / dbusmenu state echo) or a
+            # click on a stale item: nothing to change. A genuine click
+            # always flips the check away from the real interface state.
+            return
+        if desired_up:
             self.activate(name)
         else:
             self.deactivate(name)
 
     def _on_mode(self, item, name, mode):
-        if not self._user_action(item) or not item.get_active():
+        if self._updating_menu or not item.get_active():
             return
         if self.settings.tunnel(name)["mode"] != mode:
             self.settings.update(name, mode=mode)
@@ -401,12 +402,12 @@ class TrayApp:
                 )
 
     def _on_connect_on_launch(self, item, name):
-        if not self._user_action(item):
+        if self._updating_menu:
             return
         self.settings.update(name, connect_on_launch=item.get_active())
 
     def _on_local_dns(self, item, name):
-        if not self._user_action(item):
+        if self._updating_menu:
             return
         self.settings.update(name, local_dns=item.get_active())
         if name in self.active:
@@ -416,7 +417,7 @@ class TrayApp:
             )
 
     def _on_autostart(self, item):
-        if not self._user_action(item):
+        if self._updating_menu:
             return
         try:
             config.set_autostart(item.get_active(), REPO_ROOT)
@@ -627,7 +628,7 @@ class TrayApp:
         threading.Thread(target=work, daemon=True).start()
 
     def _on_kill_switch(self, item, name):
-        if not self._user_action(item):
+        if self._updating_menu:
             return
         enable = item.get_active()
         if enable and not killswitch.available():
